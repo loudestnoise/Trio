@@ -1,36 +1,49 @@
 import Charts
 import SwiftUI
 
-/// Colors of a share image. `.standard` is Trio's own look; the seasonal themes swap in holiday
+/// Colors of a share image. `.standard` is Trio's own look; most seasonal themes swap in holiday
 /// colors: orange and black for Halloween, red, orange, yellow and brown for Thanksgiving, and red
-/// and green for Christmas.
+/// and green for Christmas. New Year's Eve keeps Trio's colors and adds fireworks.
 enum ShareTheme: Hashable {
     case standard
     case halloween
     case thanksgiving
     case christmas
+    case newYear
 
     /// Themes offered in the snooze sheet's "Special" menu, in display order.
-    static let seasonal: [ShareTheme] = [.halloween, .thanksgiving, .christmas]
+    static let seasonal: [ShareTheme] = [.halloween, .thanksgiving, .christmas, .newYear]
 
     /// How many days ahead of its holiday a theme shows up in the "Special" menu.
     static let leadDays = 45
 
-    /// Seasonal themes to offer on `date`: from `leadDays` before the holiday through the holiday
-    /// itself. Once the holiday has passed, its theme stays hidden until `leadDays` before next year's.
+    /// Seasonal themes to offer on `date`: from `leadDays` before the holiday through its last day.
+    /// Once the holiday has passed, its theme stays hidden until `leadDays` before next year's.
     static func available(on date: Date = Date()) -> [ShareTheme] {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
         let today = calendar.startOfDay(for: date)
+        // Last year's holiday matters too: New Year's Eve runs into January 1
+        let years = [today, calendar.date(byAdding: .year, value: -1, to: today)].compactMap { $0 }
         return seasonal.filter { theme in
-            guard let holiday = theme.holiday(inYearOf: today, calendar: calendar),
-                  let days = calendar.dateComponents([.day], from: today, to: holiday).day
-            else { return false }
-            return (0 ... leadDays).contains(days)
+            years.contains { year in
+                guard let holiday = theme.holiday(inYearOf: year, calendar: calendar),
+                      let days = calendar.dateComponents([.day], from: today, to: holiday).day
+                else { return false }
+                return (-theme.extraDays ... leadDays).contains(days)
+            }
         }
     }
 
-    /// Start of the holiday in the same year as `date`; `nil` for `.standard`. All three fall late in
+    /// Days a theme stays available after its holiday: midnight photos are shared on January 1.
+    private var extraDays: Int { self == .newYear ? 1 : 0 }
+
+    /// Trio's own colors, as opposed to a holiday palette.
+    var usesTrioColors: Bool { self == .standard || self == .newYear }
+
+    var hasFireworks: Bool { self == .newYear }
+
+    /// Start of the holiday in the same year as `date`; `nil` for `.standard`. They all fall late in
     /// the year, so a 45-day lead never reaches back into the previous year.
     func holiday(inYearOf date: Date, calendar: Calendar) -> Date? {
         let year = calendar.component(.year, from: date)
@@ -40,6 +53,7 @@ enum ShareTheme: Hashable {
         // US Thanksgiving: fourth Thursday of November (Gregorian weekday 5)
         case .thanksgiving: return calendar.date(from: DateComponents(year: year, month: 11, weekday: 5, weekdayOrdinal: 4))
         case .christmas: return calendar.date(from: DateComponents(year: year, month: 12, day: 25))
+        case .newYear: return calendar.date(from: DateComponents(year: year, month: 12, day: 31))
         }
     }
 
@@ -49,6 +63,7 @@ enum ShareTheme: Hashable {
         case .halloween: return String(localized: "Share (Halloween)")
         case .thanksgiving: return String(localized: "Share (Thanksgiving)")
         case .christmas: return String(localized: "Share (Christmas)")
+        case .newYear: return String(localized: "Share (New Year's Eve)")
         }
     }
 
@@ -59,12 +74,14 @@ enum ShareTheme: Hashable {
         case .halloween: return "🎃 " + String(localized: "Halloween")
         case .thanksgiving: return "🦃 " + String(localized: "Thanksgiving")
         case .christmas: return "🎄 " + String(localized: "Christmas")
+        case .newYear: return "🎉 " + String(localized: "New Year's Eve")
         }
     }
 
     var backgroundColors: [Color] {
         switch self {
-        case .standard: return [Color.bgDarkBlue, Color.bgDarkerDarkBlue]
+        case .newYear,
+             .standard: return [Color.bgDarkBlue, Color.bgDarkerDarkBlue]
         case .halloween: return [Color(red: 0.16, green: 0.07, blue: 0.0), .black]
         case .thanksgiving: return [Color(red: 0.22, green: 0.11, blue: 0.04), Color(red: 0.1, green: 0.05, blue: 0.02)]
         case .christmas: return [Color(red: 0.03, green: 0.17, blue: 0.08), Color(red: 0.01, green: 0.07, blue: 0.03)]
@@ -74,7 +91,8 @@ enum ShareTheme: Hashable {
     /// Closed loop (first == last) so the angular gradient has no seam; `nil` keeps the standard ring.
     var ringColors: [Color]? {
         switch self {
-        case .standard: return nil
+        case .newYear,
+             .standard: return nil
         case .halloween: return [
                 Color(red: 1.0, green: 0.62, blue: 0.1),
                 Color(red: 1.0, green: 0.45, blue: 0.0),
@@ -102,7 +120,8 @@ enum ShareTheme: Hashable {
 
     var accent: Color? {
         switch self {
-        case .standard: return nil
+        case .newYear,
+             .standard: return nil
         case .halloween: return Color(red: 1.0, green: 0.45, blue: 0.0)
         case .thanksgiving: return Color(red: 0.93, green: 0.45, blue: 0.1)
         case .christmas: return Color(red: 0.8, green: 0.1, blue: 0.12)
@@ -111,7 +130,8 @@ enum ShareTheme: Hashable {
 
     var ringFill: Color {
         switch self {
-        case .standard: return Color.chart
+        case .newYear,
+             .standard: return Color.chart
         case .halloween: return .black
         case .thanksgiving: return Color(red: 0.16, green: 0.08, blue: 0.03)
         case .christmas: return Color(red: 0.02, green: 0.1, blue: 0.05)
@@ -121,7 +141,8 @@ enum ShareTheme: Hashable {
     /// Tint for the in-range band, grid lines and small captions.
     var highlight: Color {
         switch self {
-        case .standard: return Color.loopGreen
+        case .newYear,
+             .standard: return Color.loopGreen
         case .halloween: return Color(red: 1.0, green: 0.5, blue: 0.0)
         case .thanksgiving: return Color(red: 0.98, green: 0.72, blue: 0.18)
         case .christmas: return Color(red: 0.3, green: 0.8, blue: 0.4)
@@ -130,7 +151,8 @@ enum ShareTheme: Hashable {
 
     var brandColors: [Color] {
         switch self {
-        case .standard: return Color.bobbleGradientColors
+        case .newYear,
+             .standard: return Color.bobbleGradientColors
         case .halloween: return [Color(red: 1.0, green: 0.62, blue: 0.1), Color(red: 0.85, green: 0.3, blue: 0.0)]
         case .thanksgiving: return [Color(red: 0.98, green: 0.78, blue: 0.2), Color(red: 0.75, green: 0.16, blue: 0.1)]
         case .christmas: return [Color(red: 0.9, green: 0.15, blue: 0.15), Color(red: 0.2, green: 0.7, blue: 0.3)]
@@ -143,6 +165,7 @@ enum ShareTheme: Hashable {
         case .halloween: return "🎃 Trio 🎃"
         case .thanksgiving: return "🦃 Trio 🦃"
         case .christmas: return "🎄 Trio 🎄"
+        case .newYear: return "🎉 Trio 🎉"
         }
     }
 }
@@ -152,12 +175,22 @@ enum ShareTheme: Hashable {
 /// Laid out at 360 × 450 pt, which `ImageRenderer` turns into 1080 × 1350 px on a 3x screen
 /// (4:5, the portrait ratio social apps expect). It is built only from a `ShareCardSnapshot`.
 struct ShareCardView: View {
+    /// The card in one piece, or split so the video can move the fireworks between the two parts.
+    enum Layer {
+        case full
+        case background
+        case foreground
+    }
+
     static let size = CGSize(width: 360, height: 450)
     /// Side of the bobble on the card (its native canvas is 256 pt).
     private static let heroSide: CGFloat = 184
 
     let snapshot: ShareCardSnapshot
     var theme: ShareTheme = .standard
+    var layer: Layer = .full
+    /// Whether the fireworks move; only the on-screen preview does this.
+    var isAnimated = false
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -168,30 +201,42 @@ struct ShareCardView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(
-                colors: theme.backgroundColors,
-                startPoint: .top,
-                endPoint: .bottom
-            )
-
-            VStack(spacing: 0) {
-                hero
-                Spacer(minLength: 10)
-                graph
-                Spacer(minLength: 10)
-                statsRow
-                Spacer(minLength: 8)
-                timestamps
-                Spacer(minLength: 6)
-                brandLabel
+            if layer != .foreground {
+                LinearGradient(
+                    colors: theme.backgroundColors,
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 22)
-            .padding(.bottom, 16)
+
+            if theme.hasFireworks, layer == .full {
+                ShareFireworksView(isAnimated: isAnimated)
+            }
+
+            if layer != .background {
+                content
+            }
         }
         .frame(width: Self.size.width, height: Self.size.height)
         // The card is always dark so it looks the same no matter which appearance the phone is in.
         .environment(\.colorScheme, .dark)
+    }
+
+    private var content: some View {
+        VStack(spacing: 0) {
+            hero
+            Spacer(minLength: 10)
+            graph
+            Spacer(minLength: 10)
+            statsRow
+            Spacer(minLength: 8)
+            timestamps
+            Spacer(minLength: 6)
+            brandLabel
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 22)
+        .padding(.bottom, 16)
     }
 
     // MARK: - Glucose
@@ -247,11 +292,11 @@ struct ShareCardView: View {
         .frame(height: 104)
     }
 
-    /// Out-of-range points keep their glucose colors in every theme; in-range ones take the theme's tint.
+    /// Out-of-range points keep their glucose colors in every theme; in-range ones take a holiday palette's tint.
     private func pointColor(forMgdL mgdL: Int) -> Color {
         let value = Decimal(mgdL)
         let inRange = value > snapshot.lowGlucose && value < snapshot.highGlucose
-        return theme != .standard && inRange ? theme.highlight : snapshot.color(forMgdL: mgdL)
+        return !theme.usesTrioColors && inRange ? theme.highlight : snapshot.color(forMgdL: mgdL)
     }
 
     // MARK: - Stats
@@ -353,6 +398,6 @@ struct ShareBobbleView: View {
 
     /// In range the number takes a seasonal theme's tint; out of range it keeps its warning color.
     private var numberColor: Color {
-        theme != .standard && !snapshot.isOutOfRange ? theme.highlight : snapshot.glucoseColor
+        !theme.usesTrioColors && !snapshot.isOutOfRange ? theme.highlight : snapshot.glucoseColor
     }
 }

@@ -4,9 +4,11 @@ import UIKit
 /// Sheet opened from "Share" in the snooze sheet: previews the share image and offers the share sheet.
 ///
 /// Two styles: the full card (bobble, graph, IOB/COB/eventual, times), or the bobble alone on a
-/// transparent background for laying over a photo in a social post.
+/// transparent background for laying over a photo in a social post. The New Year's Eve card adds a
+/// third: the card with moving fireworks, shared as a short looping video.
 struct ShareCardSheet: View {
     enum Style: Hashable {
+        case animated
         case card
         case bobble
     }
@@ -16,8 +18,11 @@ struct ShareCardSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var style: Style = .card
+    @State private var videoURL: URL?
+    @State private var videoFailed = false
     @State private var cardImage: UIImage?
     @State private var bobbleImage: UIImage?
 
@@ -25,6 +30,9 @@ struct ShareCardSheet: View {
         NavigationStack {
             VStack(spacing: 16) {
                 Picker("Style", selection: $style) {
+                    if theme.hasFireworks {
+                        Text("Animated").tag(Style.animated)
+                    }
                     Text("Card").tag(Style.card)
                     Text("Bobble").tag(Style.bobble)
                 }
@@ -48,7 +56,11 @@ struct ShareCardSheet: View {
                 }
             }
         }
-        .onAppear(perform: renderImages)
+        .onAppear {
+            renderImages()
+            if theme.hasFireworks, !reduceMotion { style = .animated }
+        }
+        .task { await renderVideo() }
         .presentationDragIndicator(.visible)
     }
 
@@ -56,10 +68,11 @@ struct ShareCardSheet: View {
 
     @ViewBuilder private func preview(in available: CGSize) -> some View {
         switch style {
-        case .card:
+        case .animated,
+             .card:
             let size = ShareCardView.size
             let fit = min(1, (available.width - 32) / size.width, (available.height - 24) / size.height)
-            ShareCardView(snapshot: snapshot, theme: theme)
+            ShareCardView(snapshot: snapshot, theme: theme, isAnimated: style == .animated)
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .scaleEffect(fit)
                 .frame(width: size.width * fit, height: size.height * fit)
@@ -75,19 +88,36 @@ struct ShareCardSheet: View {
 
     // MARK: - Sharing
 
-    private var currentImage: UIImage? {
+    /// What the share sheet gets: the video's file, or a `UIImage` so "Save Image" is offered.
+    private var currentItem: Any? {
         switch style {
-        case .card: return cardImage
-        case .bobble: return bobbleImage
+        case .animated: return videoURL
+        case .card: return cardImage.flatMap(Self.pngImage)
+        case .bobble: return bobbleImage.flatMap(Self.pngImage)
+        }
+    }
+
+    /// Rebuilt from PNG data so the bobble's transparent background survives saving and copying.
+    private static func pngImage(_ image: UIImage) -> UIImage? {
+        image.pngData().flatMap(UIImage.init(data:))
+    }
+
+    private var isReady: Bool {
+        switch style {
+        case .animated: return videoURL != nil
+        case .card: return cardImage != nil
+        case .bobble: return bobbleImage != nil
         }
     }
 
     @ViewBuilder private var shareButton: some View {
-        if currentImage != nil {
+        if isReady {
             Button(action: presentShareSheet) {
                 Image(systemName: "square.and.arrow.up")
             }
             .accessibilityLabel(Text("Share"))
+        } else if style == .animated, !videoFailed {
+            ProgressView()
         } else {
             Image(systemName: "square.and.arrow.up")
                 .foregroundStyle(.secondary)
@@ -98,12 +128,9 @@ struct ShareCardSheet: View {
     /// "Save Image" because the item is a real `UIImage`, and its completion handler tells us when an
     /// action finished, so this sheet can close itself. Cancelling leaves it open.
     private func presentShareSheet() {
-        // Rebuilt from PNG data so the bobble's transparent background survives saving and copying.
-        guard let png = currentImage?.pngData(), let image = UIImage(data: png),
-              let presenter = Self.topViewController()
-        else { return }
+        guard let item = currentItem, let presenter = Self.topViewController() else { return }
 
-        let controller = UIActivityViewController(activityItems: [image], applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: [item], applicationActivities: nil)
         let dismiss = self.dismiss
         controller.completionWithItemsHandler = { _, completed, _, _ in
             guard completed else { return }
@@ -141,5 +168,30 @@ struct ShareCardSheet: View {
             renderer.isOpaque = false
             bobbleImage = renderer.uiImage
         }
+    }
+
+    /// Renders the animated card to a temporary file, replacing the one from last time.
+    private func renderVideo() async {
+        guard theme.hasFireworks, videoURL == nil,
+              let background = layerImage(.background), let foreground = layerImage(.foreground)
+        else { return }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Trio New Year.mp4")
+        do {
+            try await ShareCardVideo.write(background: background, foreground: foreground, to: url)
+            videoURL = url
+        } catch is CancellationError {
+            // The sheet was closed while rendering
+        } catch {
+            videoFailed = true
+            warning(.ui, "Rendering the share video failed", error: error)
+        }
+    }
+
+    /// Always 1080 × 1350 px, whatever the screen's scale.
+    private func layerImage(_ layer: ShareCardView.Layer) -> CGImage? {
+        let renderer = ImageRenderer(content: ShareCardView(snapshot: snapshot, theme: theme, layer: layer))
+        renderer.scale = 3
+        renderer.isOpaque = layer == .background
+        return renderer.cgImage
     }
 }
